@@ -5,14 +5,17 @@ contract. It does not write TradingWEB database tables directly.
 
 ## Runtime path
 
-```text
-Shopify CSV
-  -> parse / sanitize
-  -> map stable Shopify source IDs
-  -> create TradingWEB import session
-  -> POST standard import envelope
-  -> TradingWEB validation / idempotent receiver / transaction
-  -> TradingWEB database
+```mermaid
+flowchart LR
+  CSV["Shopify CSV"] --> P["parse / sanitize"]
+  P --> M["map stable Shopify<br/>source IDs"]
+  M --> S["create TradingWEB<br/>import session"]
+  S --> POST["POST standard<br/>import envelope"]
+  subgraph TW["TradingWEB (owns every write)"]
+    direction LR
+    V["validation"] --> I["idempotent receiver"] --> TX["transaction"] --> DB[("TradingWEB database")]
+  end
+  POST --> V
 ```
 
 Products, variants, customers, orders, addresses and line items keep their
