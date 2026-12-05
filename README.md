@@ -1,18 +1,39 @@
 # ShopifyDataBridge
 
+[![CI](https://github.com/Jasonatafricanow/ShopifyDataBridge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Jasonatafricanow/ShopifyDataBridge/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![TypeScript](https://img.shields.io/badge/TypeScript-Next.js-3178C6?logo=typescript&logoColor=white)
+![Role](https://img.shields.io/badge/role-migration%20sender-555)
+
+**Moves a Shopify store into TradingWEB from CSV exports, without ever writing TradingWEB's database itself.**
+
+- **The receiver owns every write.** DataBridge parses and submits standard import envelopes; TradingWEB validates, writes in a transaction, and reports reconciliation back.
+- **Retry-safe by identity.** Products, variants, customers and orders keep their Shopify IDs as source identities, so re-running an import resolves to the same records.
+- **Two separate credentials.** Supabase only proves who the operator is (and they must be an allow-listed migration admin); the TradingWEB import token stays server-side.
+
+```bash
+pnpm install
+pnpm dev
+```
+
+---
+
 ShopifyDataBridge converts Shopify CSV exports into TradingWEB's import
 contract. It does not write TradingWEB database tables directly.
 
 ## Runtime path
 
-```text
-Shopify CSV
-  -> parse / sanitize
-  -> map stable Shopify source IDs
-  -> create TradingWEB import session
-  -> POST standard import envelope
-  -> TradingWEB validation / idempotent receiver / transaction
-  -> TradingWEB database
+```mermaid
+flowchart LR
+  CSV["Shopify CSV"] --> P["parse / sanitize"]
+  P --> M["map stable Shopify<br/>source IDs"]
+  M --> S["create TradingWEB<br/>import session"]
+  S --> POST["POST standard<br/>import envelope"]
+  subgraph TW["TradingWEB (owns every write)"]
+    direction LR
+    V["validation"] --> I["idempotent receiver"] --> TX["transaction"] --> DB[("TradingWEB database")]
+  end
+  POST --> V
 ```
 
 Products, variants, customers, orders, addresses and line items keep their
