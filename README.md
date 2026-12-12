@@ -21,6 +21,8 @@ pnpm dev
 ShopifyDataBridge converts Shopify CSV exports into TradingWEB's import
 contract. It does not write TradingWEB database tables directly.
 
+One-page architecture map (module dependencies, interface contracts, pitfalls already hit): [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ## Runtime path
 
 ```mermaid
