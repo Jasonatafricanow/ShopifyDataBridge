@@ -19,7 +19,7 @@ flowchart TB
   MIG --> CLIENT["services/migration/tradingweb-client.ts<br/>server-side Bearer TRADINGWEB_IMPORT_TOKEN"]
   CLIENT -->|"HTTPS"| TW[("TradingWEB<br/>/api/admin/import/*")]
   AUTH --> SB["storage/database/supabase-client.ts<br/>operator identity only"]
-  MIG --> LIB["lib/<br/>migration-utils, security"]
+  MIG --> LIB["lib/<br/>security"]
 ```
 
 | Part | Owns |
@@ -57,10 +57,10 @@ flowchart TB
 
 | What went wrong | Fix | Guard now |
 |---|---|---|
-| The first public version wrote to the target database itself and could escalate to a Supabase service role, making it a second business authority next to TradingWEB. | [#2](https://github.com/Jasonatafricanow/ShopifyDataBridge/pull/2): every write goes through the TradingWEB receiver; service role removed; explicit admin allowlist. | [`src/__tests__/migration-target-boundary.test.ts`](src/__tests__/migration-target-boundary.test.ts) fails if a migration file touches Supabase business tables |
+| The first public version wrote to the target database itself and could escalate to a Supabase service role, making it a second business authority next to TradingWEB. | [#2](https://github.com/Jasonatafricanow/ShopifyDataBridge/pull/2): every write goes through the TradingWEB receiver; service role removed; explicit admin allowlist. | [`src/__tests__/migration-target-boundary.test.ts`](src/__tests__/migration-target-boundary.test.ts) fails if any non-test file under `src/` outside the auth allowlist touches Supabase or queries business tables via `.from()` |
 | Any valid Supabase account could open the migration UI. | [#2](https://github.com/Jasonatafricanow/ShopifyDataBridge/pull/2): `MIGRATION_ADMIN_EMAILS`, fail closed when unset. | [`src/__tests__/migration-admin-auth.test.ts`](src/__tests__/migration-admin-auth.test.ts) |
 | Next.js had two critical unauthenticated RCE advisories; an unused SDK pulled in vulnerable transitive packages. | [#3](https://github.com/Jasonatafricanow/ShopifyDataBridge/pull/3): Next 16.4.0, SDK removed; `pnpm audit --prod` clean when merged. | — |
-| Production auth and migration utilities were only tested through mocks. | [#5](https://github.com/Jasonatafricanow/ShopifyDataBridge/pull/5) | [`src/__tests__/auth-middleware.test.ts`](src/__tests__/auth-middleware.test.ts), [`src/__tests__/migration-utils.test.ts`](src/__tests__/migration-utils.test.ts) |
+| Production auth middleware was only tested through mocks. | [#5](https://github.com/Jasonatafricanow/ShopifyDataBridge/pull/5) | [`src/__tests__/auth-middleware.test.ts`](src/__tests__/auth-middleware.test.ts) |
 
 ## 4. Rules a change must keep
 
