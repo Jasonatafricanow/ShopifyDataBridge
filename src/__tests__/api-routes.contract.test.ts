@@ -28,7 +28,7 @@ const AUTH = { authorization: "Bearer valid-token" };
 function installBoundaryFetch(userEmail = "admin@example.com") {
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
-    if (url.startsWith("https://supabase.test/auth/v1/user")) return jsonRes({ id: "u-1", email: userEmail });
+    if (url.startsWith("https://supabase.test/auth/v1/user")) return jsonRes({ id: "u-1", email: userEmail, email_confirmed_at: "2026-01-01T00:00:00Z" });
     if (url === "https://tw.test/admin/import/sessions" && init?.method === "POST") return jsonRes({ session_id: "sess-route-1", created_at: "2026-01-01T00:00:00Z" });
     if (url.startsWith("https://tw.test/admin/import/sessions?")) return jsonRes({ data: [SAMPLE_SESSION], total: 1 });
     if (url.startsWith("https://tw.test/admin/import/sessions/")) return jsonRes(SAMPLE_SESSION);

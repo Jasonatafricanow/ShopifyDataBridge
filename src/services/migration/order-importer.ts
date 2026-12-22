@@ -1,4 +1,5 @@
 import {
+  sanitizeCsvList,
   sanitizeEmail,
   sanitizeNullableText,
   sanitizeText,
@@ -84,12 +85,7 @@ function mapLineItem(
 }
 
 function splitCodes(value: string): string[] {
-  return [...new Set(
-    sanitizeText(value || "")
-      .split(",")
-      .map((code) => code.trim())
-      .filter(Boolean),
-  )];
+  return sanitizeCsvList(value);
 }
 
 function mapOrder(

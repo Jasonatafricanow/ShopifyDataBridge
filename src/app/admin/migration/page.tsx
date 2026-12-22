@@ -2,7 +2,12 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { MigrationProgressBar } from '@/components/migration/progress-bar';
-import { authHeaders } from '@/lib/client-auth';
+import {
+  authFetchOptions,
+  clearAuthToken,
+  readAuthToken,
+  setAuthToken,
+} from '@/lib/client-auth';
 
 interface MigrationResult {
   migration_id: string;
@@ -62,14 +67,15 @@ export default function MigrationPage() {
   const [logsError, setLogsError] = useState<string | null>(null);
   const [validation, setValidation] = useState<ValidationResult | null>(null);
   const [validating, setValidating] = useState(false);
+  const [tokenInput, setTokenInput] = useState('');
+  const [hasSessionToken, setHasSessionToken] = useState(false);
 
   const loadLogs = useCallback(async () => {
     try {
-      const headers = authHeaders();
-      if (!headers) return;
-      const res = await fetch('/api/admin/migration-logs', { headers });
-      const data = await res.json();
+      const res = await fetch('/api/admin/migration-logs', authFetchOptions());
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (res.status === 401 && !readAuthToken()) return;
         setLogsError(data.error ?? `HTTP ${res.status}`);
         return;
       }
@@ -80,7 +86,25 @@ export default function MigrationPage() {
     }
   }, []);
 
-  useEffect(() => { loadLogs(); }, [loadLogs]);
+  useEffect(() => {
+    setHasSessionToken(Boolean(readAuthToken()));
+    loadLogs();
+  }, [loadLogs]);
+
+  const handleApplySessionToken = () => {
+    const trimmed = tokenInput.trim();
+    if (!trimmed) return;
+    setAuthToken(trimmed);
+    setTokenInput('');
+    setHasSessionToken(true);
+    loadLogs();
+  };
+
+  const handleClearSessionToken = () => {
+    clearAuthToken();
+    setTokenInput('');
+    setHasSessionToken(false);
+  };
 
   const handleUpload = async (type: 'products' | 'customers' | 'orders') => {
     const input = document.createElement('input');
@@ -92,16 +116,17 @@ export default function MigrationPage() {
 
       setUploading(type);
       try {
-        const headers = authHeaders();
-        if (!headers) {
-          alert('请先登录，或在 localStorage.moveshopify.authToken 写入 Supabase access token');
-          return;
-        }
         const formData = new FormData();
         formData.append('file', file);
-        const res = await fetch(`/api/migrate/${type}`, { method: 'POST', headers, body: formData });
+        const res = await fetch(`/api/migrate/${type}`, {
+          ...authFetchOptions(),
+          method: 'POST',
+          body: formData,
+        });
         const data = await res.json();
-        if (data.error) {
+        if (res.status === 401 || res.status === 403) {
+          alert(`未授权访问: ${data.error || '请先通过已验证的管理员会话登录（服务端 Cookie 或本次会话内存令牌）'}`);
+        } else if (data.error) {
           alert(`迁移失败: ${data.error}`);
         } else {
           setResults(prev => [data, ...prev]);
@@ -123,18 +148,15 @@ export default function MigrationPage() {
     }
     setValidating(true);
     try {
-      const headers = authHeaders();
-      if (!headers) {
-        alert('请先登录，或在 localStorage.moveshopify.authToken 写入 Supabase access token');
-        return;
-      }
       const res = await fetch('/api/migrate/validate', {
+        ...authFetchOptions({ 'Content-Type': 'application/json' }),
         method: 'POST',
-        headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ migration_id: latestMigrationId }),
       });
       const data = await res.json();
-      if (data.error) {
+      if (res.status === 401 || res.status === 403) {
+        alert(`未授权访问: ${data.error || '请先通过已验证的管理员会话登录（服务端 Cookie 或本次会话内存令牌）'}`);
+      } else if (data.error) {
         alert(`验证失败: ${data.error}`);
       } else {
         setValidation(data);
@@ -177,9 +199,45 @@ export default function MigrationPage() {
 
   return (
     <div className="p-8">
-      <div className="mb-8">
+      <div className="mb-6">
         <h1 className="text-2xl font-bold text-gray-900">数据迁移</h1>
         <p className="text-gray-500 mt-1">从Shopify导出CSV文件上传迁移，支持商品、客户、订单数据</p>
+      </div>
+
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4 mb-8 flex flex-col sm:flex-row sm:items-center gap-3">
+        <div className="flex-1">
+          <p className="text-xs font-medium text-gray-700">管理员会话认证</p>
+          <p className="text-xs text-gray-500">
+            优先使用服务端 HttpOnly 会话 Cookie；如需临时传递 Bearer 令牌，仅保存在当前标签页内存中，不会持久化写入浏览器本地存储。
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            type="password"
+            value={tokenInput}
+            onChange={(e) => setTokenInput(e.target.value)}
+            placeholder="可选：临时会话 Bearer 令牌"
+            autoComplete="off"
+            className="px-3 py-1.5 text-xs border border-gray-200 rounded-lg w-56"
+          />
+          <button
+            type="button"
+            onClick={handleApplySessionToken}
+            disabled={!tokenInput.trim()}
+            className="px-3 py-1.5 text-xs font-medium bg-gray-900 text-white rounded-lg disabled:bg-gray-300"
+          >
+            应用到内存
+          </button>
+          {hasSessionToken && (
+            <button
+              type="button"
+              onClick={handleClearSessionToken}
+              className="px-3 py-1.5 text-xs font-medium border border-gray-200 text-gray-700 rounded-lg hover:bg-gray-50"
+            >
+              清除令牌
+            </button>
+          )}
+        </div>
       </div>
 
       {latestMigrationId && <MigrationProgressBar migrationId={latestMigrationId} />}

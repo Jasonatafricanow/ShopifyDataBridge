@@ -41,11 +41,11 @@ describe("tradingweb-client HTTP boundary", () => {
     ["SHOPIFY_SOURCE_STORE", "SHOPIFY_SOURCE_STORE is required"],
   ])("fails when %s is missing", (key, message) => { vi.stubEnv(key, ""); expect(() => getTradingWebConfig()).toThrow(message); });
 
-  it("strips trailing slash and sends auth headers, encoded params, and envelopes", async () => {
+  it("strips trailing slash and sends auth headers, validated ids, and envelopes", async () => {
     expect(getTradingWebConfig().baseUrl).toBe("https://tw.test");
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
-      if (url.endsWith("/admin/import/sessions")) return new Response(JSON.stringify({ session_id: "s/1", created_at: "now" }));
+      if (url.endsWith("/admin/import/sessions")) return new Response(JSON.stringify({ session_id: "sess_1", created_at: "now" }));
       if (url.includes("/admin/import/products?")) return new Response(JSON.stringify({ ok: true, job_type: "products", total: 1, success: 1, failed: 0, errors: [] }));
       if (url.includes("/admin/import/validate")) return new Response(JSON.stringify({ ok: true, job_type: "orders", total: 0, success: 0, failed: 0, errors: [] }));
       return new Response(JSON.stringify({ data: [], total: 0 }));
@@ -53,17 +53,18 @@ describe("tradingweb-client HTTP boundary", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const imported = await importEnvelope("products", [{ id: 1 }]);
-    expect(imported.sessionId).toBe("s/1");
+    expect(imported.sessionId).toBe("sess_1");
     expect(fetchMock).toHaveBeenNthCalledWith(1, "https://tw.test/admin/import/sessions", expect.objectContaining({
       method: "POST", cache: "no-store", headers: { Authorization: "Bearer tok-123", "Content-Type": "application/json" },
     }));
-    expect(fetchMock.mock.calls[1][0]).toBe("https://tw.test/admin/import/products?session_id=s%2F1");
+    expect(fetchMock.mock.calls[1][0]).toBe("https://tw.test/admin/import/products?session_id=sess_1");
     await validateImportEnvelope("orders", { source: "shopify", source_store: "demo.myshopify.com", schema_version: "1", records: [] });
     expect(fetchMock.mock.calls[2][0]).toBe("https://tw.test/admin/import/validate?type=orders&check_references=true");
     await listImportSessions();
     expect(fetchMock.mock.calls[3][0]).toBe("https://tw.test/admin/import/sessions?source=shopify&source_store=demo.myshopify.com&pageSize=50");
-    await getImportSession("id/with space");
-    expect(fetchMock.mock.calls[4][0]).toBe("https://tw.test/admin/import/sessions/id%2Fwith%20space");
+    await getImportSession("sess-valid-2");
+    expect(fetchMock.mock.calls[4][0]).toBe("https://tw.test/admin/import/sessions/sess-valid-2");
+    await expect(getImportSession("id/with space")).rejects.toThrow(/Invalid migration_id/);
   });
 
   it.each([

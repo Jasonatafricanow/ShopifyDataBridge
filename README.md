@@ -63,7 +63,7 @@ COZE_SUPABASE_ANON_KEY=...
 MIGRATION_ADMIN_EMAILS=admin@example.com,operator@example.com
 
 # TradingWEB import receiver
-TRADINGWEB_API_URL=https://fjglobal.online/api
+TRADINGWEB_API_URL=https://tradingweb.example.com/api
 TRADINGWEB_IMPORT_TOKEN=<active TradingWEB admin/operator bearer token>
 SHOPIFY_SOURCE_STORE=my-shop.myshopify.com
 ```

@@ -1,6 +1,6 @@
 "use client"
 import { useEffect, useState } from "react"
-import { authHeaders } from "@/lib/client-auth"
+import { authFetchOptions } from "@/lib/client-auth"
 
 interface ProgressData {
   type: string
@@ -28,9 +28,10 @@ export function MigrationProgressBar({ migrationId }: { migrationId: string }) {
     setPollError(null)
     const interval = setInterval(async () => {
       try {
-        const headers = authHeaders()
-        if (!headers) { clearInterval(interval); return }
-        const res = await fetch(`/api/admin/migration/progress?id=${migrationId}`, { headers })
+        const res = await fetch(
+          `/api/admin/migration/progress?id=${encodeURIComponent(migrationId)}`,
+          authFetchOptions(),
+        )
         if (!res.ok) {
           setPollError(`进度查询失败 (HTTP ${res.status})`)
           clearInterval(interval)

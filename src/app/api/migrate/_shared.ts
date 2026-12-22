@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getProgress, type ImportResult } from '@/services/migration/csv-importer';
+import {
+  CsvValidationError,
+  getProgress,
+  validateCsvFile,
+  type ImportResult,
+} from '@/services/migration/csv-importer';
+import { isValidMigrationId } from '@/lib/security';
 import { errorResponse, requireUser } from '@/services/auth/auth-middleware';
 
 export function createMigrateRouteHandler(
@@ -9,12 +15,12 @@ export function createMigrateRouteHandler(
     try {
       await requireUser(request);
       const formData = await request.formData();
-      const file = formData.get('file') as File | null;
-      if (!file) {
-        return NextResponse.json({ error: '请上传CSV文件' }, { status: 400 });
-      }
+      const file = validateCsvFile(formData.get('file'));
       return NextResponse.json(await importer(file));
     } catch (err) {
+      if (err instanceof CsvValidationError) {
+        return NextResponse.json({ error: err.message }, { status: err.statusCode });
+      }
       return errorResponse(err);
     }
   }
@@ -24,6 +30,9 @@ export function createMigrateRouteHandler(
       await requireUser(request);
       const id = request.nextUrl.searchParams.get('id');
       if (!id) return NextResponse.json({ error: '缺少迁移ID' }, { status: 400 });
+      if (!isValidMigrationId(id)) {
+        return NextResponse.json({ error: '无效的迁移ID' }, { status: 400 });
+      }
       const progress = getProgress(id);
       if (!progress) return NextResponse.json({ error: '未找到迁移进度' }, { status: 404 });
       return NextResponse.json(progress);

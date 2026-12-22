@@ -1,3 +1,4 @@
+import { assertValidMigrationId } from "@/lib/security";
 import { getImportSession } from "./tradingweb-client";
 
 export interface ValidationCategory {
@@ -34,8 +35,9 @@ export async function validateMigration(
   if (!migrationId) {
     throw new Error("migration_id is required for TradingWEB reconciliation");
   }
+  const validMigrationId = assertValidMigrationId(migrationId);
 
-  const session = await getImportSession(migrationId);
+  const session = await getImportSession(validMigrationId);
   const reconciliation = session.reconciliation;
   if (!reconciliation) {
     throw new Error("TradingWEB did not return reconciliation data");
