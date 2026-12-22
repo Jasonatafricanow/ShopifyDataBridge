@@ -1,7 +1,7 @@
 "use client"
 import { useEffect, useState } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { authHeaders } from "@/lib/client-auth"
+import { authFetchOptions } from "@/lib/client-auth"
 
 interface ProgressData {
   type: string
@@ -18,9 +18,10 @@ export function MigrationProgressBar({ migrationId }: { migrationId: string }) {
     if (!migrationId) return
     const interval = setInterval(async () => {
       try {
-        const headers = authHeaders()
-        if (!headers) { clearInterval(interval); return }
-        const res = await fetch(`/api/admin/migration/progress?id=${migrationId}`, { headers })
+        const res = await fetch(
+          `/api/admin/migration/progress?id=${encodeURIComponent(migrationId)}`,
+          authFetchOptions(),
+        )
         if (!res.ok) { clearInterval(interval); return }
         const data = (await res.json()).data
         setProgress(data)

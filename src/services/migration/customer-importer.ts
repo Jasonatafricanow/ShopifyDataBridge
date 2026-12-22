@@ -1,4 +1,5 @@
 import {
+  sanitizeCsvList,
   sanitizeEmail,
   sanitizeNullableText,
   sanitizeText,
@@ -13,12 +14,7 @@ import type { ImportAddress, ImportCustomerRecord } from "./contracts";
 import { importEnvelope } from "./tradingweb-client";
 
 function splitTags(value: string): string[] {
-  return [...new Set(
-    sanitizeText(value || "")
-      .split(",")
-      .map((tag) => tag.trim())
-      .filter(Boolean),
-  )];
+  return sanitizeCsvList(value);
 }
 
 function mapAddress(

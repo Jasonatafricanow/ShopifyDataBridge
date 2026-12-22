@@ -1,5 +1,6 @@
 import {
   isAllowedShopifyImageUrl,
+  sanitizeCsvList,
   sanitizeHtml,
   sanitizeNullableText,
   sanitizeText,
@@ -23,12 +24,7 @@ function productGroupKey(row: Record<string, string>): string {
 }
 
 function splitTags(value: string): string[] {
-  return [...new Set(
-    sanitizeText(value || "")
-      .split(",")
-      .map((tag) => tag.trim())
-      .filter(Boolean),
-  )];
+  return sanitizeCsvList(value);
 }
 
 function stableProductSourceId(
@@ -64,7 +60,7 @@ function mapVariant(
     if (name && value) options[name] = value;
   }
 
-  const image = row["Variant Image"] || row["Image Src"] || "";
+  const image = (row["Variant Image"] || row["Image Src"] || "").trim();
   return {
     source_id: variantSourceId(row, productSourceId, index),
     sku: sanitizeNullableText(row["Variant SKU"]),
@@ -95,7 +91,7 @@ function mapImages(rows: Record<string, string>[]): ImportImage[] {
   const seen = new Set<string>();
   const images: ImportImage[] = [];
   for (const row of rows) {
-    const url = row["Image Src"] || row["image_src"] || "";
+    const url = (row["Image Src"] || row["image_src"] || "").trim();
     if (!url || seen.has(url) || !isAllowedShopifyImageUrl(url)) continue;
     seen.add(url);
     images.push({

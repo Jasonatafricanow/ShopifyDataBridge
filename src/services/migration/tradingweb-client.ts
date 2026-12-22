@@ -1,3 +1,4 @@
+import { assertValidMigrationId } from "@/lib/security";
 import type {
   ImportBatchResult,
   ImportEnvelope,
@@ -5,18 +6,80 @@ import type {
   ImportSessionDetail,
 } from "./contracts";
 
-interface TradingWebConfig {
+export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const MIN_REQUEST_TIMEOUT_MS = 1_000;
+const MAX_REQUEST_TIMEOUT_MS = 300_000;
+
+const LOCALHOST_HOSTNAMES = new Set([
+  "localhost",
+  "127.0.0.1",
+  "[::1]",
+  "::1",
+]);
+
+export interface TradingWebConfig {
   baseUrl: string;
   token: string;
   sourceStore: string;
+  timeoutMs?: number;
+}
+
+export function validateTradingWebUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/, "");
+  if (!trimmed) {
+    throw new Error("TRADINGWEB_API_URL is required");
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error("TRADINGWEB_API_URL must be a valid URL");
+  }
+
+  if (parsed.username || parsed.password) {
+    throw new Error("TRADINGWEB_API_URL must not contain credentials");
+  }
+
+  const hostname = parsed.hostname.toLowerCase();
+  const isLocalhost = LOCALHOST_HOSTNAMES.has(hostname);
+  if (parsed.protocol === "https:") {
+    return trimmed;
+  }
+  if (parsed.protocol === "http:" && isLocalhost) {
+    return trimmed;
+  }
+
+  throw new Error(
+    "TRADINGWEB_API_URL must use https: for non-localhost origins",
+  );
+}
+
+function resolveRequestTimeoutMs(configTimeoutMs?: number): number {
+  if (
+    typeof configTimeoutMs === "number"
+    && Number.isFinite(configTimeoutMs)
+    && configTimeoutMs > 0
+  ) {
+    return Math.min(configTimeoutMs, MAX_REQUEST_TIMEOUT_MS);
+  }
+  const envRaw = process.env.TRADINGWEB_TIMEOUT_MS?.trim();
+  if (envRaw) {
+    const parsed = Number.parseInt(envRaw, 10);
+    if (Number.isFinite(parsed) && parsed >= MIN_REQUEST_TIMEOUT_MS) {
+      return Math.min(parsed, MAX_REQUEST_TIMEOUT_MS);
+    }
+  }
+  return DEFAULT_REQUEST_TIMEOUT_MS;
 }
 
 export function getTradingWebConfig(): TradingWebConfig {
-  const baseUrl = process.env.TRADINGWEB_API_URL?.trim().replace(/\/$/, "");
+  const rawBaseUrl = process.env.TRADINGWEB_API_URL?.trim();
   const token = process.env.TRADINGWEB_IMPORT_TOKEN?.trim();
   const sourceStore = process.env.SHOPIFY_SOURCE_STORE?.trim();
 
-  if (!baseUrl) throw new Error("TRADINGWEB_API_URL is required");
+  if (!rawBaseUrl) throw new Error("TRADINGWEB_API_URL is required");
+  const baseUrl = validateTradingWebUrl(rawBaseUrl);
   if (!token) throw new Error("TRADINGWEB_IMPORT_TOKEN is required");
   if (!sourceStore) throw new Error("SHOPIFY_SOURCE_STORE is required");
 
@@ -28,49 +91,91 @@ async function requestJson<T>(
   init: RequestInit = {},
   config: TradingWebConfig = getTradingWebConfig(),
 ): Promise<T> {
-  const response = await fetch(`${config.baseUrl}${path}`, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${config.token}`,
-      "Content-Type": "application/json",
-      ...(init.headers ?? {}),
-    },
-    cache: "no-store",
-  });
+  const baseUrl = validateTradingWebUrl(config.baseUrl);
+  const timeoutMs = resolveRequestTimeoutMs(config.timeoutMs);
 
-  const text = await response.text();
-  let body: unknown = {};
-  if (text) {
-    try {
-      body = JSON.parse(text);
-    } catch {
-      body = { error: text.slice(0, 500) };
+  const controller = new AbortController();
+  const externalSignal = init.signal;
+  let timedOut = false;
+
+  const onExternalAbort = () => {
+    controller.abort(externalSignal?.reason);
+  };
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
     }
   }
 
-  if (!response.ok) {
-    const message =
-      body && typeof body === "object" && "error" in body
-        ? String((body as { error?: unknown }).error)
-        : `TradingWEB request failed with HTTP ${response.status}`;
-    throw new Error(message);
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort(
+      new Error(`TradingWEB request timed out after ${timeoutMs}ms`),
+    );
+  }, timeoutMs);
+
+  try {
+    const response = await fetch(`${baseUrl}${path}`, {
+      ...init,
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${config.token}`,
+        "Content-Type": "application/json",
+        ...(init.headers ?? {}),
+      },
+      cache: "no-store",
+    });
+
+    const text = await response.text();
+    let body: unknown = {};
+    if (text) {
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = { error: text.slice(0, 500) };
+      }
+    }
+
+    if (!response.ok) {
+      const message =
+        body && typeof body === "object" && "error" in body
+          ? String((body as { error?: unknown }).error)
+          : `TradingWEB request failed with HTTP ${response.status}`;
+      throw new Error(message);
+    }
+    return body as T;
+  } catch (err) {
+    if (timedOut) {
+      throw new Error(`TradingWEB request timed out after ${timeoutMs}ms`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
   }
-  return body as T;
 }
 
 export async function createImportSession(
   jobType: ImportJobType,
   config: TradingWebConfig = getTradingWebConfig(),
 ): Promise<{ session_id: string; created_at: string }> {
-  return requestJson("/admin/import/sessions", {
-    method: "POST",
-    body: JSON.stringify({
-      source: "shopify",
-      source_store: config.sourceStore,
-      expected_jobs: [jobType],
-      customer_link_strategy: "auto_create_user",
-    }),
-  }, config);
+  const session = await requestJson<{ session_id: string; created_at: string }>(
+    "/admin/import/sessions",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        source: "shopify",
+        source_store: config.sourceStore,
+        expected_jobs: [jobType],
+        customer_link_strategy: "auto_create_user",
+      }),
+    },
+    config,
+  );
+  assertValidMigrationId(session.session_id);
+  return session;
 }
 
 export async function sendImportEnvelope<T>(
@@ -79,8 +184,9 @@ export async function sendImportEnvelope<T>(
   envelope: ImportEnvelope<T>,
   config: TradingWebConfig = getTradingWebConfig(),
 ): Promise<ImportBatchResult> {
+  const validSessionId = assertValidMigrationId(sessionId);
   return requestJson(
-    `/admin/import/${jobType}?session_id=${encodeURIComponent(sessionId)}`,
+    `/admin/import/${jobType}?session_id=${encodeURIComponent(validSessionId)}`,
     { method: "POST", body: JSON.stringify(envelope) },
     config,
   );
@@ -102,8 +208,9 @@ export async function getImportSession(
   sessionId: string,
   config: TradingWebConfig = getTradingWebConfig(),
 ): Promise<ImportSessionDetail> {
+  const validSessionId = assertValidMigrationId(sessionId);
   return requestJson(
-    `/admin/import/sessions/${encodeURIComponent(sessionId)}`,
+    `/admin/import/sessions/${encodeURIComponent(validSessionId)}`,
     { method: "GET" },
     config,
   );

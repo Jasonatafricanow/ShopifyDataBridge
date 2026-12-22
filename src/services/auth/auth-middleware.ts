@@ -46,15 +46,42 @@ export function assertMigrationAdmin(email: string): void {
   }
 }
 
+const AUTH_COOKIE_NAMES = ["__Host-sb-access-token", "sb-access-token"];
+
+function extractCookieToken(cookieHeader: string | null): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const separator = part.indexOf("=");
+    if (separator === -1) continue;
+    const name = part.slice(0, separator).trim();
+    if (!AUTH_COOKIE_NAMES.includes(name)) continue;
+    const rawValue = part.slice(separator + 1).trim();
+    if (!rawValue) continue;
+    try {
+      const decoded = decodeURIComponent(rawValue).trim();
+      if (decoded) return decoded;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 export async function requireUser(
   request: Request,
 ): Promise<AuthenticatedUser> {
   const authHeader = request.headers.get("authorization");
-  if (!authHeader?.startsWith("Bearer ")) {
-    throw new AuthError("Missing or invalid authorization header");
+  let token: string | null = null;
+
+  if (authHeader !== null && authHeader !== "") {
+    if (!authHeader.startsWith("Bearer ")) {
+      throw new AuthError("Missing or invalid authorization header");
+    }
+    token = authHeader.slice(7).trim();
+  } else {
+    token = extractCookieToken(request.headers.get("cookie"));
   }
 
-  const token = authHeader.slice(7).trim();
   if (!token) throw new AuthError("Missing or invalid authorization header");
 
   const client = getSupabaseClient(token);
@@ -63,9 +90,19 @@ export async function requireUser(
     throw new AuthError("Invalid or expired token");
   }
 
+  const email =
+    typeof data.user.email === "string" ? data.user.email.trim() : "";
+  const emailConfirmedAt =
+    typeof data.user.email_confirmed_at === "string"
+      ? data.user.email_confirmed_at.trim()
+      : "";
+  if (!Boolean(email && emailConfirmedAt)) {
+    throw new AuthError("Verified email address is required", 403);
+  }
+
   const user = {
     id: data.user.id,
-    email: data.user.email || "",
+    email,
   };
   assertMigrationAdmin(user.email);
   return user;
