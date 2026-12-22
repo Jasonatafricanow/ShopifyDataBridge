@@ -46,8 +46,6 @@ const eslintConfig = defineConfig([
     'dist/**',
     // Script files (CommonJS):
     'scripts/**/*.js',
-    // Quarantined e-commerce code, not part of the active app:
-    '_quarantine-ecommerce/**',
   ]),
 ]);
 

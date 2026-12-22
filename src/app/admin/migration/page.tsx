@@ -32,10 +32,34 @@ interface ValidationResult {
   summary: Record<string, number>;
 }
 
+const COLOR_STYLES = {
+  blue: { header: 'bg-blue-50', icon: 'bg-blue-100 text-blue-600', button: 'bg-blue-600 text-white hover:bg-blue-700' },
+  green: { header: 'bg-green-50', icon: 'bg-green-100 text-green-600', button: 'bg-green-600 text-white hover:bg-green-700' },
+  purple: { header: 'bg-purple-50', icon: 'bg-purple-100 text-purple-600', button: 'bg-purple-600 text-white hover:bg-purple-700' },
+} as const;
+
+const TYPE_LABELS: Record<string, string> = {
+  products: '商品',
+  customers: '客户',
+  orders: '订单',
+};
+
+const VALIDATION_STATUS_STYLES: Record<string, { badge: string; label: string; dot: string }> = {
+  pass: { badge: 'bg-green-100 text-green-700', label: '全部通过', dot: 'bg-green-500' },
+  warning: { badge: 'bg-amber-100 text-amber-700', label: '存在警告', dot: 'bg-amber-500' },
+  fail: { badge: 'bg-red-100 text-red-700', label: '存在错误', dot: 'bg-red-500' },
+};
+
+const LOG_STATUS_STYLES: Record<string, string> = {
+  completed: 'bg-green-100 text-green-700',
+  running: 'bg-blue-100 text-blue-700',
+};
+
 export default function MigrationPage() {
   const [uploading, setUploading] = useState<string | null>(null);
   const [results, setResults] = useState<MigrationResult[]>([]);
   const [logs, setLogs] = useState<MigrationLog[]>([]);
+  const [logsError, setLogsError] = useState<string | null>(null);
   const [validation, setValidation] = useState<ValidationResult | null>(null);
   const [validating, setValidating] = useState(false);
 
@@ -45,8 +69,15 @@ export default function MigrationPage() {
       if (!headers) return;
       const res = await fetch('/api/admin/migration-logs', { headers });
       const data = await res.json();
+      if (!res.ok) {
+        setLogsError(data.error ?? `HTTP ${res.status}`);
+        return;
+      }
+      setLogsError(null);
       if (data.logs) setLogs(data.logs);
-    } catch { /* ignore */ }
+    } catch (err) {
+      setLogsError(err instanceof Error ? err.message : '网络错误');
+    }
   }, []);
 
   useEffect(() => { loadLogs(); }, [loadLogs]);
@@ -121,7 +152,7 @@ export default function MigrationPage() {
       title: '商品数据迁移',
       desc: '从Shopify导出的products.csv，包含商品信息、变体、分类、图片等',
       icon: 'M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4',
-      color: 'blue',
+      color: 'blue' as const,
       fields: ['Title', 'Handle', 'Body (HTML)', 'Vendor', 'Type', 'Tags', 'Variant SKU', 'Variant Price', 'Variant Inventory Qty', 'Image Src'],
     },
     {
@@ -129,7 +160,7 @@ export default function MigrationPage() {
       title: '客户数据迁移',
       desc: '从Shopify导出的customers.csv，包含客户信息、地址簿、消费记录',
       icon: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z',
-      color: 'green',
+      color: 'green' as const,
       fields: ['Email', 'First Name', 'Last Name', 'Phone', 'State', 'Tags', 'Total Spent', 'Orders Count', 'Address1', 'City'],
     },
     {
@@ -137,7 +168,7 @@ export default function MigrationPage() {
       title: '订单数据迁移',
       desc: '从Shopify导出的orders.csv，包含订单、明细、客户关联、物流信息',
       icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01',
-      color: 'purple',
+      color: 'purple' as const,
       fields: ['Name', 'Email', 'Financial Status', 'Fulfillment Status', 'Total', 'Subtotal', 'Taxes', 'Shipping', 'Lineitem name', 'Lineitem quantity'],
     },
   ];
@@ -157,16 +188,8 @@ export default function MigrationPage() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
         {migrationTypes.map((item) => (
           <div key={item.type} className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-            <div className={`p-6 ${
-              item.color === 'blue' ? 'bg-blue-50' :
-              item.color === 'green' ? 'bg-green-50' :
-              'bg-purple-50'
-            }`}>
-              <div className={`w-12 h-12 rounded-lg flex items-center justify-center mb-3 ${
-                item.color === 'blue' ? 'bg-blue-100 text-blue-600' :
-                item.color === 'green' ? 'bg-green-100 text-green-600' :
-                'bg-purple-100 text-purple-600'
-              }`}>
+            <div className={`p-6 ${COLOR_STYLES[item.color].header}`}>
+              <div className={`w-12 h-12 rounded-lg flex items-center justify-center mb-3 ${COLOR_STYLES[item.color].icon}`}>
                 <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={item.icon} />
                 </svg>
@@ -192,9 +215,7 @@ export default function MigrationPage() {
                 className={`w-full py-2.5 text-sm font-medium rounded-lg transition-colors flex items-center justify-center gap-2 ${
                   uploading === item.type
                     ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                    : item.color === 'blue' ? 'bg-blue-600 text-white hover:bg-blue-700' :
-                      item.color === 'green' ? 'bg-green-600 text-white hover:bg-green-700' :
-                      'bg-purple-600 text-white hover:bg-purple-700'
+                    : COLOR_STYLES[item.color].button
                 }`}
               >
                 {uploading === item.type ? (
@@ -233,7 +254,7 @@ export default function MigrationPage() {
                     <span className={`w-3 h-3 rounded-full ${result.failed > 0 ? 'bg-amber-400' : 'bg-green-400'}`} />
                     <div>
                       <p className="text-sm font-medium text-gray-900">
-                        {result.type === 'products' ? '商品' : result.type === 'customers' ? '客户' : '订单'}迁移
+                        {TYPE_LABELS[result.type] ?? result.type}迁移
                       </p>
                       <p className="text-xs text-gray-500">ID: {result.migration_id.slice(0, 8)}...</p>
                     </div>
@@ -289,12 +310,8 @@ export default function MigrationPage() {
         {validation && (
           <div className="p-6">
             <div className="flex items-center gap-3 mb-6">
-              <span className={`px-3 py-1 text-sm font-medium rounded-full ${
-                validation.overall === 'pass' ? 'bg-green-100 text-green-700' :
-                validation.overall === 'warning' ? 'bg-amber-100 text-amber-700' :
-                'bg-red-100 text-red-700'
-              }`}>
-                {validation.overall === 'pass' ? '全部通过' : validation.overall === 'warning' ? '存在警告' : '存在错误'}
+              <span className={`px-3 py-1 text-sm font-medium rounded-full ${VALIDATION_STATUS_STYLES[validation.overall].badge}`}>
+                {VALIDATION_STATUS_STYLES[validation.overall].label}
               </span>
               <span className="text-sm text-gray-500">
                 商品: {validation.summary.products || 0} | 客户: {validation.summary.customers || 0} | 订单: {validation.summary.orders || 0} | 库存: {validation.summary.inventory || 0}
@@ -303,11 +320,7 @@ export default function MigrationPage() {
             <div className="space-y-3">
               {Object.entries(validation.details).map(([key, val]) => (
                 <div key={key} className="flex items-start gap-3 p-3 rounded-lg bg-gray-50">
-                  <span className={`w-2 h-2 rounded-full mt-1.5 flex-shrink-0 ${
-                    val.status === 'pass' ? 'bg-green-500' :
-                    val.status === 'warning' ? 'bg-amber-500' :
-                    'bg-red-500'
-                  }`} />
+                  <span className={`w-2 h-2 rounded-full mt-1.5 flex-shrink-0 ${(VALIDATION_STATUS_STYLES[val.status] ?? VALIDATION_STATUS_STYLES.fail).dot}`} />
                   <div className="flex-1">
                     <div className="flex items-center justify-between">
                       <p className="text-sm font-medium text-gray-900">{key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}</p>
@@ -329,6 +342,11 @@ export default function MigrationPage() {
         <div className="p-6 border-b border-gray-100">
           <h2 className="font-semibold text-gray-900">迁移日志</h2>
         </div>
+        {logsError && (
+          <div className="px-6 py-3 bg-red-50 border-b border-red-100 text-xs text-red-700">
+            加载迁移日志失败：{logsError}
+          </div>
+        )}
         {logs.length > 0 ? (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -348,11 +366,7 @@ export default function MigrationPage() {
                   <tr key={log.id} className="hover:bg-gray-50">
                     <td className="px-6 py-4 font-medium text-gray-900">{log.migration_type}</td>
                     <td className="px-6 py-4">
-                      <span className={`inline-flex px-2 py-0.5 text-xs font-medium rounded-full ${
-                        log.status === 'completed' ? 'bg-green-100 text-green-700' :
-                        log.status === 'running' ? 'bg-blue-100 text-blue-700' :
-                        'bg-red-100 text-red-700'
-                      }`}>
+                      <span className={`inline-flex px-2 py-0.5 text-xs font-medium rounded-full ${LOG_STATUS_STYLES[log.status] ?? 'bg-red-100 text-red-700'}`}>
                         {log.status}
                       </span>
                     </td>
