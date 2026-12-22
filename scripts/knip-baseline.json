@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "knipVersion": "5.88.1",
+  "unusedFiles": 0,
+  "issues": {
+    "src/lib/security.ts": {
+      "exports": 2
+    },
+    "src/services/auth/auth-middleware.ts": {
+      "types": 1
+    },
+    "src/services/migration/csv-importer.ts": {
+      "exports": 1
+    },
+    "src/services/migration/tradingweb-client.ts": {
+      "exports": 1,
+      "types": 1
+    },
+    "src/services/migration/validator.ts": {
+      "types": 2
+    },
+    "src/storage/database/supabase-client.ts": {
+      "exports": 1
+    }
+  }
+}

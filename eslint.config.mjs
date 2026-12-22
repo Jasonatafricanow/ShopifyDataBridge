@@ -25,7 +25,65 @@ const eslintConfig = defineConfig([
   {
     rules: {
       'react-hooks/set-state-in-effect': 'off',
+      'no-empty': 'error',
+      'no-useless-catch': 'error',
+      '@typescript-eslint/no-explicit-any': 'error',
       'no-restricted-syntax': ['error', ...syntaxRules],
+    },
+  },
+  {
+    files: ['src/**/*.{ts,tsx,js,jsx}'],
+    ignores: [
+      'src/storage/database/supabase-client.ts',
+      'src/__tests__/**',
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@supabase/supabase-js',
+              message:
+                'Supabase is identity-only and strictly forbidden outside src/storage/database/supabase-client.ts.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/**/*.{ts,tsx,js,jsx}'],
+    ignores: [
+      'src/storage/database/supabase-client.ts',
+      'src/services/auth/auth-middleware.ts',
+      'src/__tests__/**',
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@supabase/supabase-js',
+              message:
+                'Supabase is identity-only and strictly forbidden outside src/storage/database/supabase-client.ts.',
+            },
+            {
+              name: '@/storage/database/supabase-client',
+              message:
+                'Supabase client is restricted to src/services/auth/auth-middleware.ts.',
+            },
+          ],
+          patterns: [
+            {
+              group: ['**/storage/database/supabase-client*'],
+              message:
+                'Supabase client is restricted to src/services/auth/auth-middleware.ts.',
+            },
+          ],
+        },
+      ],
     },
   },
   {
