@@ -5,6 +5,8 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-Next.js-3178C6?logo=typescript&logoColor=white)
 ![Role](https://img.shields.io/badge/role-migration%20sender-555)
 
+[LLM Reading Guide (`llms.txt`)](llms.txt)
+
 **Migrate a Shopify store into [TradingWEB](https://github.com/Jasonatafricanow/TradingWEB) from CSV exports — retry-safe by Shopify source ID, without ever granting the migration tool direct write access to your live store database.**
 
 <p align="center">

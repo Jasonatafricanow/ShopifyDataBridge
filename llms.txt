@@ -1,0 +1,56 @@
+# ShopifyDataBridge
+
+> Authenticated Shopify CSV-to-TradingWEB migration sender that parses, sanitizes, and preserves stable Shopify source IDs while delegating every database write, transaction, and reconciliation to TradingWEB's idempotent import receiver.
+
+Part of the `Jasonatafricanow` **Track 2: Operational Commerce** trio alongside [TradingWEB](https://github.com/Jasonatafricanow/TradingWEB) (target commerce authority) and [TradingWEB-POS](https://github.com/Jasonatafricanow/TradingWEB-POS) (offline in-store register). ShopifyDataBridge is strictly a **sender adapter**: it owns zero business tables and never writes directly to TradingWEB's database.
+**Explicit Non-Goals:** Not a general-purpose ETL engine, not a standalone backend or database writer, and not a live two-way Shopify API sync service.
+
+## Core Invariants & Surfaces
+
+- **Receiver-owned writes (zero direct DB access)**: Every migration posts standard `ImportEnvelope<T>` payloads (`{ source: "shopify", source_store, schema_version, records }`) via [`tradingweb-client.ts`](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/services/migration/tradingweb-client.ts) to TradingWEB's `/admin/import/*` endpoints. TradingWEB owns validation, transactions, `external_source_mappings`, and session reconciliation (`migration_id` in the UI equals TradingWEB's `session_id`).
+- **Receiver endpoint flow** (relative to `TRADINGWEB_API_URL`):
+  1. `POST /admin/import/sessions` — open a tracked migration session (`session_id`).
+  2. `POST /admin/import/validate?type=…` — dry-run validation (`check_references` for historical orders).
+  3. `POST /admin/import/{products,customers,orders}?session_id=…` — submit mapped entity envelopes.
+  4. `GET /admin/import/sessions/{id}` & `GET /admin/import/sessions?…` — read back progress and reconciliation.
+- **Stable Shopify source identity**: Products, variants, images, stock, customers, addresses, and historical orders preserve their Shopify IDs so retries resolve idempotently; historical orders must reuse the exact `SHOPIFY_SOURCE_STORE` namespace used for earlier product and customer imports so cross-entity references resolve.
+- **Two isolated credentials (never mixed)**:
+  - **Operator UI identity**: Supabase Auth (`COZE_SUPABASE_URL`, `COZE_SUPABASE_ANON_KEY`) + fail-closed `MIGRATION_ADMIN_EMAILS` allowlist in [`auth-middleware.ts`](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/services/auth/auth-middleware.ts).
+  - **Server-to-server write auth**: `TRADINGWEB_IMPORT_TOKEN` stays strictly server-side inside `tradingweb-client.ts` and is never exposed to the browser. Zero Supabase service-role keys exist.
+- **Enforced Supabase isolation**: ESLint `no-restricted-imports` forbids `@supabase/supabase-js` outside [`supabase-client.ts`](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/storage/database/supabase-client.ts), and [`migration-target-boundary.test.ts`](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/__tests__/migration-target-boundary.test.ts) fails CI if non-test code calls `.from()` or `.rpc()` on business tables.
+- **Untrusted CSV boundary & entity mappers**:
+  - [`csv-importer.ts`](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/services/migration/csv-importer.ts), [`validator.ts`](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/services/migration/validator.ts), and [`src/lib/security.ts`](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/lib/security.ts) parse and allowlist-sanitize uploaded Shopify CSVs before envelope construction.
+  - Entity mappers in [`product-importer.ts`](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/services/migration/product-importer.ts), [`customer-importer.ts`](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/services/migration/customer-importer.ts), and [`order-importer.ts`](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/services/migration/order-importer.ts) emit typed `ImportEnvelope<T>` batches defined in [`contracts.ts`](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/services/migration/contracts.ts).
+- **Required environment contract**: `COZE_SUPABASE_URL`, `COZE_SUPABASE_ANON_KEY`, `MIGRATION_ADMIN_EMAILS`, `TRADINGWEB_API_URL`, `TRADINGWEB_IMPORT_TOKEN`, and `SHOPIFY_SOURCE_STORE` (all verified in `docs/MIGRATION_SPEC.md`).
+
+## Reading Guide (Start Here by Question)
+
+- Want the full architecture map, TradingWEB endpoint table, and past security fixes? → Read [ARCHITECTURE.md](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/ARCHITECTURE.md).
+- Want environment variables, two-credential auth flow, and supported entity scopes? → Read [docs/MIGRATION_SPEC.md](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/docs/MIGRATION_SPEC.md).
+- Want the exact `ImportEnvelope<T>` schema and HTTP transport? → Inspect [src/services/migration/contracts.ts](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/services/migration/contracts.ts) and [src/services/migration/tradingweb-client.ts](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/services/migration/tradingweb-client.ts).
+- Want to verify operator auth and anti-direct-write guardrails? → Inspect [src/services/auth/auth-middleware.ts](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/services/auth/auth-middleware.ts), [src/__tests__/migration-target-boundary.test.ts](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/__tests__/migration-target-boundary.test.ts), and [src/__tests__/migration-admin-auth.test.ts](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/__tests__/migration-admin-auth.test.ts).
+- Want to inspect CSV parsing, entity mappers, and black-box contract tests? → Inspect [src/services/migration/csv-importer.ts](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/services/migration/csv-importer.ts), [product-importer.ts](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/services/migration/product-importer.ts), [customer-importer.ts](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/services/migration/customer-importer.ts), [order-importer.ts](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/services/migration/order-importer.ts), and [migration-importers.contract.test.ts](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/__tests__/migration-importers.contract.test.ts).
+- **Authority Order**: Source (`src/services/migration/`, `src/services/auth/`) & contract tests > `AGENTS.md` > `ARCHITECTURE.md` & `docs/MIGRATION_SPEC.md` > `README.md` / `DEVELOPMENT.md`.
+- **Do-Not-Confuse**: Despite having `src/storage/database/supabase-client.ts`, DataBridge NEVER writes to Supabase or MySQL—Supabase is strictly for operator login (`auth.getUser`), while TradingWEB owns every database write and session log. Empty `MIGRATION_ADMIN_EMAILS` intentionally fails closed.
+
+## Quickstart & Verification
+
+```bash
+pnpm install --frozen-lockfile
+pnpm dev                                              # Local migration UI (configure .env.local per docs/MIGRATION_SPEC.md)
+pnpm validate && pnpm knip:check && pnpm test && pnpm build
+```
+
+## Documentation
+
+- [README.md](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/README.md): Sender-only design overview and quickstart.
+- [AGENTS.md](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/AGENTS.md): Untrusted boundaries, Supabase isolation rules, and density/testing law.
+- [ARCHITECTURE.md](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/ARCHITECTURE.md): One-page module map, receiver API contract, and audit fixes.
+- [docs/MIGRATION_SPEC.md](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/docs/MIGRATION_SPEC.md): Two-credential auth model, env vars, entity scope, and architecture correction record.
+
+## Optional
+
+- [DEVELOPMENT.md](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/DEVELOPMENT.md): Boundary reduction and audit-repair history.
+- [src/__tests__/api-routes.contract.test.ts](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/__tests__/api-routes.contract.test.ts) & [src/__tests__/hardening.test.ts](https://github.com/Jasonatafricanow/ShopifyDataBridge/blob/main/src/__tests__/hardening.test.ts): HTTP route contract and security hardening tests.
+- [TradingWEB Receiver Architecture](https://github.com/Jasonatafricanow/TradingWEB/blob/main/ARCHITECTURE.md): Receiving side of `/api/admin/import/*`.
+- [Portfolio Master Guide (Jasonatafricanow)](https://github.com/Jasonatafricanow/Jasonatafricanow/blob/main/llms.txt): Cross-repo map of the full `Jasonatafricanow` engineering portfolio.
