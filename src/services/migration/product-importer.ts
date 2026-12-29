@@ -6,6 +6,7 @@ import {
   sanitizeText,
 } from "@/lib/security";
 import {
+  CsvValidationError,
   finishProgress,
   groupRows,
   parseCsvRows,
@@ -113,12 +114,17 @@ function mapProduct(
 ): ImportProductRecord {
   const first = rows[0];
   const sourceId = stableProductSourceId(first, handle);
-  if (!sourceId) {
-    throw new Error(`Product ${handle || "<unknown>"} has no stable source ID`);
+  if (!sourceId.trim()) {
+    throw new CsvValidationError(
+      `Product ${handle || "<unknown>"} has no stable source ID`,
+      400,
+    );
   }
 
   const title = sanitizeText(first["Title"] || first["title"] || handle);
-  if (!title) throw new Error(`Product ${sourceId} has no title`);
+  if (!title.trim()) {
+    throw new CsvValidationError(`Product ${sourceId} has no title`, 400);
+  }
 
   const category = sanitizeNullableText(
     first["Product Category"] || first["Type"] || first["type"],

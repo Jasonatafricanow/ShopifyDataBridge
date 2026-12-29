@@ -5,6 +5,7 @@ import {
   sanitizeText,
 } from "@/lib/security";
 import {
+  CsvValidationError,
   finishProgress,
   parseCsvRows,
   setRunningProgress,
@@ -53,7 +54,9 @@ function mapCustomer(
   index: number,
 ): ImportCustomerRecord {
   const email = sanitizeEmail(row["Email"] || row["email"]);
-  if (!email) throw new Error(`Customer row ${index + 1} is missing email`);
+  if (!email) {
+    throw new CsvValidationError(`Customer row ${index + 1} is missing email`, 400);
+  }
 
   const firstName = sanitizeText(
     row["First Name"] || row["first_name"] || "",

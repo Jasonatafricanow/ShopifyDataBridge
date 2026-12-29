@@ -89,6 +89,19 @@ describe("API routes auth guard & contracts", () => {
     expect(await progress.json()).toMatchObject({ type: kind, status: "completed", total: 1, success: 1 });
   });
 
+  it.each([
+    ["customers missing email", postCustomers, "customers", "Email,First Name\n,NoEmail\n", /Customer row 1 is missing email/],
+    ["orders missing line item title", postOrders, "orders", "Order ID,Name,Lineitem name\no1,#1,\n", /Order o1 has a line item without a title/],
+    ["products missing title", postProducts, "products", "ID,Handle,Title\np1,,   \n", /Product p1 has no title/],
+  ] as const)("returns HTTP 400 (not 500) on row-level CSV field validation failure: %s", async (_label, postHandler, kind, badCsv, expectedMsg) => {
+    const form = new FormData();
+    form.append("file", new File([badCsv], `${kind}.csv`, { type: "text/csv" }));
+    const res = await postHandler(req(`/api/migrate/${kind}`, { method: "POST", headers: AUTH, body: form }));
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error?: string };
+    expect(body.error).toMatch(expectedMsg);
+  });
+
   it("validates sessions and serves admin progress, logs, and dashboard contracts", async () => {
     expect((await postValidate(req("/api/migrate/validate", { method: "POST", headers: AUTH, body: "{}" }))).status).toBe(400);
     const val = await postValidate(req("/api/migrate/validate", { method: "POST", headers: AUTH, body: JSON.stringify({ migration_id: "sess-route-1" }) }));

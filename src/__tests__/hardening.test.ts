@@ -265,6 +265,36 @@ describe("P3 TradingWEB client hardening", () => {
       }),
     ).rejects.toThrow(/timed out/i);
   });
+
+  it("extracts readable code and message from structured TradingWEB AppError payloads instead of [object Object]", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              code: "VALIDATION_ERROR",
+              message: "import session not found: sess-missing",
+              retryable: false,
+            },
+          }),
+          { status: 400, headers: { "Content-Type": "application/json" } },
+        ),
+      ),
+    );
+
+    const err = await getImportSession("sess-missing", {
+      baseUrl: "https://tradingweb.example.com/api",
+      token: "tok",
+      sourceStore: "shop.myshopify.com",
+    }).catch((caught: unknown) => caught);
+
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toBe(
+      "[VALIDATION_ERROR] import session not found: sess-missing",
+    );
+    expect((err as Error).message).not.toContain("[object Object]");
+  });
 });
 
 describe("P3 CSV limits, importer formula neutralization, progress bounds, and route validation", () => {

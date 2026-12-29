@@ -86,6 +86,34 @@ export function getTradingWebConfig(): TradingWebConfig {
   return { baseUrl, token, sourceStore };
 }
 
+function extractTradingWebErrorMessage(body: unknown, status: number): string {
+  const fallback = `TradingWEB request failed with HTTP ${status}`;
+  if (!body || typeof body !== "object") return fallback;
+  const rawError = (body as { error?: unknown }).error;
+  if (typeof rawError === "string" && rawError.trim()) {
+    return rawError.trim();
+  }
+  if (rawError && typeof rawError === "object") {
+    const errObj = rawError as { code?: unknown; message?: unknown };
+    const code =
+      typeof errObj.code === "string" && errObj.code.trim()
+        ? errObj.code.trim()
+        : "";
+    const msg =
+      typeof errObj.message === "string" && errObj.message.trim()
+        ? errObj.message.trim()
+        : "";
+    if (code && msg) return `[${code}] ${msg}`;
+    if (msg) return msg;
+    if (code) return `TradingWEB error (${code})`;
+  }
+  const topMessage = (body as { message?: unknown }).message;
+  if (typeof topMessage === "string" && topMessage.trim()) {
+    return topMessage.trim();
+  }
+  return fallback;
+}
+
 async function requestJson<T>(
   path: string,
   init: RequestInit = {},
@@ -139,11 +167,7 @@ async function requestJson<T>(
     }
 
     if (!response.ok) {
-      const message =
-        body && typeof body === "object" && "error" in body
-          ? String((body as { error?: unknown }).error)
-          : `TradingWEB request failed with HTTP ${response.status}`;
-      throw new Error(message);
+      throw new Error(extractTradingWebErrorMessage(body, response.status));
     }
     return body as T;
   } catch (err) {

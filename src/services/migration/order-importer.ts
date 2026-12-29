@@ -5,6 +5,7 @@ import {
   sanitizeText,
 } from "@/lib/security";
 import {
+  CsvValidationError,
   finishProgress,
   groupRows,
   parseCsvRows,
@@ -96,14 +97,19 @@ function mapOrder(
   const sourceId = sanitizeText(
     first["Order ID"] || first["ID"] || groupId,
   );
-  if (!sourceId) throw new Error("Order is missing a stable Shopify ID");
+  if (!sourceId.trim()) {
+    throw new CsvValidationError("Order is missing a stable Shopify ID", 400);
+  }
 
   const orderNumber = sanitizeText(
     first["Name"] || first["name"] || sourceId,
   );
   const lineItems = rows.map(mapLineItem);
-  if (lineItems.some((line) => !line.title)) {
-    throw new Error(`Order ${sourceId} has a line item without a title`);
+  if (lineItems.some((line) => !line.title.trim())) {
+    throw new CsvValidationError(
+      `Order ${sourceId} has a line item without a title`,
+      400,
+    );
   }
 
   return {
