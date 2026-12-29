@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getProgress } from "@/services/migration/progress";
+import { resolveMigrationProgress } from "@/services/migration/csv-importer";
 import { isValidMigrationId } from "@/lib/security";
 import { requireUser, errorResponse } from "@/services/auth/auth-middleware";
 
@@ -16,7 +16,7 @@ export async function GET(request: NextRequest) {
         { status: 400 },
       );
     }
-    const progress = getProgress(id);
+    const progress = await resolveMigrationProgress(id);
     if (!progress) {
       return NextResponse.json({ error: "Progress not found" }, { status: 404 });
     }

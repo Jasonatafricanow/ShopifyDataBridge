@@ -9,10 +9,11 @@ import {
   finishProgress,
   parseCsvRows,
   setRunningProgress,
+  type ImportOptions,
   type ImportResult,
 } from "./csv-importer";
 import type { ImportAddress, ImportCustomerRecord } from "./contracts";
-import { importEnvelope } from "./tradingweb-client";
+import { getTradingWebConfig, importEnvelope } from "./tradingweb-client";
 
 function splitTags(value: string): string[] {
   return sanitizeCsvList(value);
@@ -87,11 +88,30 @@ function mapCustomer(
   };
 }
 
-export async function importCustomers(file: File): Promise<ImportResult> {
+export async function importCustomers(
+  file: File,
+  options: ImportOptions = {},
+): Promise<ImportResult> {
   const rows = await parseCsvRows(file);
   const records = rows.map(mapCustomer);
 
-  const { sessionId, result } = await importEnvelope("customers", records);
-  setRunningProgress(sessionId, "customers", records.length);
+  const { sessionId, result } = await importEnvelope(
+    "customers",
+    records,
+    getTradingWebConfig(),
+    {
+      sessionId: options.sessionId,
+      onBatchProgress: (snapshot) => {
+        if (snapshot.session_id) {
+          setRunningProgress(
+            snapshot.session_id,
+            "customers",
+            records.length,
+            snapshot,
+          );
+        }
+      },
+    },
+  );
   return finishProgress(sessionId, "customers", result);
 }

@@ -16,6 +16,7 @@ interface MigrationResult {
   success: number;
   failed: number;
   errors: Array<{ row: number; message: string }>;
+  errors_truncated?: boolean;
 }
 
 interface MigrationLog {
@@ -67,6 +68,7 @@ export default function MigrationPage() {
   const [logsError, setLogsError] = useState<string | null>(null);
   const [validation, setValidation] = useState<ValidationResult | null>(null);
   const [validating, setValidating] = useState(false);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [tokenInput, setTokenInput] = useState('');
   const [hasSessionToken, setHasSessionToken] = useState(false);
 
@@ -118,6 +120,9 @@ export default function MigrationPage() {
       try {
         const formData = new FormData();
         formData.append('file', file);
+        if (activeSessionId) {
+          formData.append('migration_id', activeSessionId);
+        }
         const res = await fetch(`/api/migrate/${type}`, {
           ...authFetchOptions(),
           method: 'POST',
@@ -129,6 +134,9 @@ export default function MigrationPage() {
         } else if (data.error) {
           alert(`迁移失败: ${data.error}`);
         } else {
+          if (typeof data.migration_id === 'string' && data.migration_id) {
+            setActiveSessionId((prev) => prev ?? data.migration_id);
+          }
           setResults(prev => [data, ...prev]);
         }
       } catch (err) {
@@ -148,10 +156,16 @@ export default function MigrationPage() {
     }
     setValidating(true);
     try {
+      const allSessionIds = Array.from(
+        new Set(results.map((r) => r.migration_id).filter(Boolean)),
+      );
       const res = await fetch('/api/migrate/validate', {
         ...authFetchOptions({ 'Content-Type': 'application/json' }),
         method: 'POST',
-        body: JSON.stringify({ migration_id: latestMigrationId }),
+        body: JSON.stringify({
+          migration_id: latestMigrationId,
+          migration_ids: allSessionIds,
+        }),
       });
       const data = await res.json();
       if (res.status === 401 || res.status === 403) {

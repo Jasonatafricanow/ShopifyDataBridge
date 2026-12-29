@@ -10,6 +10,7 @@ import {
   groupRows,
   parseCsvRows,
   setRunningProgress,
+  type ImportOptions,
   type ImportResult,
 } from "./csv-importer";
 import type {
@@ -17,7 +18,7 @@ import type {
   ImportOrderLineItem,
   ImportOrderRecord,
 } from "./contracts";
-import { importEnvelope } from "./tradingweb-client";
+import { getTradingWebConfig, importEnvelope } from "./tradingweb-client";
 
 function orderGroupKey(row: Record<string, string>): string {
   return row["Order ID"] || row["Name"] || row["order_id"] || row["name"] || "";
@@ -148,12 +149,31 @@ function mapOrder(
   };
 }
 
-export async function importOrders(file: File): Promise<ImportResult> {
+export async function importOrders(
+  file: File,
+  options: ImportOptions = {},
+): Promise<ImportResult> {
   const rows = await parseCsvRows(file);
   const groups = groupRows(rows, orderGroupKey);
   const records = groups.map(([id, group]) => mapOrder(group, id));
 
-  const { sessionId, result } = await importEnvelope("orders", records);
-  setRunningProgress(sessionId, "orders", records.length);
+  const { sessionId, result } = await importEnvelope(
+    "orders",
+    records,
+    getTradingWebConfig(),
+    {
+      sessionId: options.sessionId,
+      onBatchProgress: (snapshot) => {
+        if (snapshot.session_id) {
+          setRunningProgress(
+            snapshot.session_id,
+            "orders",
+            records.length,
+            snapshot,
+          );
+        }
+      },
+    },
+  );
   return finishProgress(sessionId, "orders", result);
 }

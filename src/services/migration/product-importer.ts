@@ -11,6 +11,7 @@ import {
   groupRows,
   parseCsvRows,
   setRunningProgress,
+  type ImportOptions,
   type ImportResult,
 } from "./csv-importer";
 import type {
@@ -18,7 +19,7 @@ import type {
   ImportProductRecord,
   ImportProductVariant,
 } from "./contracts";
-import { importEnvelope } from "./tradingweb-client";
+import { getTradingWebConfig, importEnvelope } from "./tradingweb-client";
 
 function productGroupKey(row: Record<string, string>): string {
   return row["Handle"] || row["handle"] || row["ID"] || "";
@@ -161,12 +162,31 @@ function mapProduct(
   };
 }
 
-export async function importProducts(file: File): Promise<ImportResult> {
+export async function importProducts(
+  file: File,
+  options: ImportOptions = {},
+): Promise<ImportResult> {
   const rows = await parseCsvRows(file);
   const groups = groupRows(rows, productGroupKey);
   const records = groups.map(([handle, group]) => mapProduct(group, handle));
 
-  const { sessionId, result } = await importEnvelope("products", records);
-  setRunningProgress(sessionId, "products", records.length);
+  const { sessionId, result } = await importEnvelope(
+    "products",
+    records,
+    getTradingWebConfig(),
+    {
+      sessionId: options.sessionId,
+      onBatchProgress: (snapshot) => {
+        if (snapshot.session_id) {
+          setRunningProgress(
+            snapshot.session_id,
+            "products",
+            records.length,
+            snapshot,
+          );
+        }
+      },
+    },
+  );
   return finishProgress(sessionId, "products", result);
 }

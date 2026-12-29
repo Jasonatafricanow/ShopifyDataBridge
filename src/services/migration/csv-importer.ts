@@ -2,13 +2,17 @@ import Papa from "papaparse";
 
 import {
   getProgress,
+  recordStageSession,
   setProgress,
   type MigrationProgress,
 } from "./progress";
 import type { ImportBatchResult, ImportJobType } from "./contracts";
+import { getImportSession } from "./tradingweb-client";
 
 export const MAX_CSV_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_CSV_ROWS = 50_000;
+const MAX_PROGRESS_ERRORS = 100;
+const MAX_RESULT_ERRORS = 20;
 
 export class CsvValidationError extends Error {
   statusCode: number;
@@ -20,6 +24,10 @@ export class CsvValidationError extends Error {
   }
 }
 
+export interface ImportOptions {
+  sessionId?: string;
+}
+
 export interface ImportResult {
   migration_id: string;
   type: string;
@@ -27,6 +35,7 @@ export interface ImportResult {
   success: number;
   failed: number;
   errors: Array<{ row: number; message: string }>;
+  errors_truncated?: boolean;
 }
 
 export function validateCsvFile(
@@ -111,14 +120,22 @@ export function setRunningProgress(
   id: string,
   type: ImportJobType,
   total: number,
+  partial?: Pick<ImportBatchResult, "success" | "failed" | "errors">,
 ): void {
+  const mappedErrors = (partial?.errors ?? []).map((error) => ({
+    row: error.record_index + 1,
+    message: error.message,
+  }));
   setProgress(id, {
     type,
     status: "running",
     total,
-    success: 0,
-    failed: 0,
-    errors: [],
+    success: partial?.success ?? 0,
+    failed: partial?.failed ?? 0,
+    errors: mappedErrors.slice(0, MAX_PROGRESS_ERRORS),
+    ...(mappedErrors.length > MAX_PROGRESS_ERRORS
+      ? { errors_truncated: true }
+      : {}),
   });
 }
 
@@ -127,6 +144,7 @@ export function finishProgress(
   type: ImportJobType,
   result: ImportBatchResult,
 ): ImportResult {
+  recordStageSession(type, id);
   const errors = result.errors.map((error) => ({
     row: error.record_index + 1,
     message: error.message,
@@ -137,7 +155,8 @@ export function finishProgress(
     total: result.total,
     success: result.success,
     failed: result.failed,
-    errors: errors.slice(0, 100),
+    errors: errors.slice(0, MAX_PROGRESS_ERRORS),
+    ...(errors.length > MAX_PROGRESS_ERRORS ? { errors_truncated: true } : {}),
   };
   setProgress(id, progress);
   return {
@@ -146,8 +165,67 @@ export function finishProgress(
     total: result.total,
     success: result.success,
     failed: result.failed,
-    errors: errors.slice(0, 20),
+    errors: errors.slice(0, MAX_RESULT_ERRORS),
+    ...(errors.length > MAX_RESULT_ERRORS ? { errors_truncated: true } : {}),
   };
+}
+
+export async function resolveMigrationProgress(
+  id: string,
+): Promise<MigrationProgress | undefined> {
+  const local = getProgress(id);
+  if (local) return local;
+
+  try {
+    const session = await getImportSession(id);
+    if (!session || session.session_id !== id) {
+      return undefined;
+    }
+    const jobs = Array.isArray(session.jobs) ? session.jobs : [];
+    const totals = jobs.reduce(
+      (acc, job) => ({
+        total: acc.total + (job.total_rows ?? 0),
+        success: acc.success + (job.success_rows ?? 0),
+        failed: acc.failed + (job.failed_rows ?? 0),
+      }),
+      { total: 0, success: 0, failed: 0 },
+    );
+    const allErrors = jobs.flatMap((job) =>
+      (job.errors ?? []).map((error) => ({
+        row: error.record_index + 1,
+        message: error.message,
+      })),
+    );
+    const status: MigrationProgress["status"] =
+      session.status === "completed"
+        ? "completed"
+        : session.status === "failed"
+          ? "failed"
+          : session.status === "running"
+            ? "running"
+            : "pending";
+    const jobType =
+      jobs.length === 1
+        ? jobs[0].job_type
+        : jobs.length > 1
+          ? jobs[jobs.length - 1].job_type
+          : "products";
+    const hydrated: MigrationProgress = {
+      type: jobType,
+      status,
+      total: totals.total,
+      success: totals.success,
+      failed: totals.failed,
+      errors: allErrors.slice(0, MAX_PROGRESS_ERRORS),
+      ...(allErrors.length > MAX_PROGRESS_ERRORS
+        ? { errors_truncated: true }
+        : {}),
+    };
+    setProgress(id, hydrated);
+    return hydrated;
+  } catch {
+    return undefined;
+  }
 }
 
 export { getProgress };

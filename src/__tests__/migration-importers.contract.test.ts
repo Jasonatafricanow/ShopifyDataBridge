@@ -1,12 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { finishProgress, getProgress, groupRows, parseCsvRows, setRunningProgress } from "@/services/migration/csv-importer";
+import {
+  finishProgress,
+  getProgress,
+  groupRows,
+  parseCsvRows,
+  resolveMigrationProgress,
+  setRunningProgress,
+} from "@/services/migration/csv-importer";
+import { clearProgressStore } from "@/services/migration/progress";
 import { importCustomers } from "@/services/migration/customer-importer";
 import { importOrders } from "@/services/migration/order-importer";
 import { importProducts } from "@/services/migration/product-importer";
+import { validateMigration } from "@/services/migration/validator";
 import type { ImportBatchResult, ImportCustomerRecord, ImportEnvelope, ImportOrderRecord, ImportProductRecord } from "@/services/migration/contracts";
 
 const csvFile = (content: string, name = "data.csv") => new File([content], name, { type: "text/csv" });
-const jsonRes = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+const jsonRes = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 function stubTradingWebFetch(resultOverride: Partial<ImportBatchResult> = {}) {
   const calls: Array<{ url: string; body: unknown }> = [];
@@ -23,11 +32,16 @@ function stubTradingWebFetch(resultOverride: Partial<ImportBatchResult> = {}) {
 }
 
 beforeEach(() => {
+  clearProgressStore();
   vi.stubEnv("TRADINGWEB_API_URL", "https://tw.test");
   vi.stubEnv("TRADINGWEB_IMPORT_TOKEN", "tw-secret");
   vi.stubEnv("SHOPIFY_SOURCE_STORE", "demo.myshopify.com");
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+afterEach(() => {
+  clearProgressStore();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 describe("csv-importer primitives", () => {
   it.each([
     ["standard", "Handle,Title\nhat,Sun Hat\n", [{ Handle: "hat", Title: "Sun Hat" }]],
@@ -46,10 +60,10 @@ describe("csv-importer primitives", () => {
     expect(getProgress("prog-1")).toMatchObject({ status: "running", total: 120 });
     const manyErrors = Array.from({ length: 105 }, (_, i) => ({ record_index: i, code: "BAD", message: `err-${i}` }));
     const res = finishProgress("prog-1", "products", { ok: false, job_type: "products", total: 120, success: 15, failed: 105, errors: manyErrors });
-    expect(res).toMatchObject({ migration_id: "prog-1", failed: 105 });
+    expect(res).toMatchObject({ migration_id: "prog-1", failed: 105, errors_truncated: true });
     expect(res.errors).toHaveLength(20);
     expect(res.errors[0]).toEqual({ row: 1, message: "err-0" });
-    expect(getProgress("prog-1")).toMatchObject({ status: "failed" });
+    expect(getProgress("prog-1")).toMatchObject({ status: "failed", errors_truncated: true });
     expect(getProgress("prog-1")?.errors).toHaveLength(100);
   });
 });
@@ -129,5 +143,110 @@ describe("Shopify CSV importers -> ImportEnvelope contracts", () => {
       }),
     ]);
     await expect(importOrders(csvFile("Order ID,Lineitem name\no2,\n"))).rejects.toThrow("Order o2 has a line item without a title");
+  });
+
+  it("streams >400 standard Shopify orders (no Product ID column) in 200-row batches, updates live running progress, and hydrates progress after cold restart", async () => {
+    const observedRunningSnapshots: Array<{ status: string; success: number; total: number }> = [];
+    const batchUrls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/admin/import/sessions")) {
+        return jsonRes({ session_id: "sess-batch-450", created_at: "2026-01-01T00:00:00Z" });
+      }
+      if (url.includes("/admin/import/orders")) {
+        const snap = getProgress("sess-batch-450");
+        if (snap) {
+          observedRunningSnapshots.push({
+            status: snap.status,
+            success: snap.success,
+            total: snap.total,
+          });
+        }
+        batchUrls.push(url);
+        const env = JSON.parse(String(init?.body)) as ImportEnvelope<ImportOrderRecord>;
+        return jsonRes({
+          ok: true,
+          session_id: "sess-batch-450",
+          job_type: "orders",
+          total: env.records.length,
+          success: env.records.length,
+          failed: 0,
+          errors: [],
+        });
+      }
+      if (url.endsWith("/admin/import/sessions/sess-batch-450")) {
+        return jsonRes({
+          session_id: "sess-batch-450",
+          source: "shopify",
+          source_store: "demo.myshopify.com",
+          status: "completed",
+          jobs: [
+            { job_type: "products", status: "completed", total_rows: 3, success_rows: 3, failed_rows: 0 },
+            { job_type: "customers", status: "completed", total_rows: 2, success_rows: 2, failed_rows: 0 },
+            { job_type: "orders", status: "completed", total_rows: 450, success_rows: 450, failed_rows: 0 },
+          ],
+          reconciliation: {
+            completed: true,
+            total_errors: 0,
+            order_totals: { count: 450, total_amount: 9000, paid_amount: 9000, currency: "USD", currency_count: 1 },
+            mappings: [
+              { source_type: "product", local_table: "products", count: 3 },
+              { source_type: "variant", local_table: "product_variants", count: 4 },
+              { source_type: "customer", local_table: "users", count: 2 },
+              { source_type: "order", local_table: "orders", count: 450 },
+              { source_type: "order_item", local_table: "order_items", count: 450 },
+            ],
+            errors_by_code: [],
+          },
+          started_at: "2026-01-01T00:00:00Z",
+          finished_at: "2026-01-01T00:01:00Z",
+        });
+      }
+      return jsonRes({ error: "unexpected" }, 404);
+    }));
+
+    const lines = [
+      "Name,Email,Financial Status,Fulfillment Status,Currency,Total,Shipping,Lineitem name,Lineitem sku,Lineitem quantity,Lineitem price,Created at",
+    ];
+    for (let i = 1; i <= 450; i++) {
+      const price = i % 50 === 0 ? "0.00" : "20.00";
+      const sku = i % 50 === 0 ? "SKU-GIFT-0" : "SKU-MAIN-1";
+      lines.push(`#1${String(i).padStart(4, "0")},c1@example.com,paid,fulfilled,USD,${price},0.00,Item ${i},${sku},1,${price},2026-01-02T00:00:00Z`);
+    }
+
+    const res = await importOrders(csvFile(lines.join("\n"), "orders_export.csv"));
+    expect(res).toEqual({
+      migration_id: "sess-batch-450",
+      type: "orders",
+      total: 450,
+      success: 450,
+      failed: 0,
+      errors: [],
+    });
+    expect(batchUrls).toEqual([
+      "https://tw.test/admin/import/orders?session_id=sess-batch-450",
+      "https://tw.test/admin/import/orders?session_id=sess-batch-450&append=1&offset=200",
+      "https://tw.test/admin/import/orders?session_id=sess-batch-450&append=1&offset=400",
+    ]);
+    expect(observedRunningSnapshots).toEqual([
+      { status: "running", success: 0, total: 450 },
+      { status: "running", success: 200, total: 450 },
+      { status: "running", success: 400, total: 450 },
+    ]);
+
+    // Simulate cold process restart wiping in-memory progress map
+    clearProgressStore();
+    expect(getProgress("sess-batch-450")).toBeUndefined();
+    const hydrated = await resolveMigrationProgress("sess-batch-450");
+    expect(hydrated).toMatchObject({
+      status: "completed",
+      total: 455,
+      success: 455,
+      failed: 0,
+    });
+
+    const validation = await validateMigration("sess-batch-450");
+    expect(validation.overall).toBe("pass");
+    expect(validation.details.receiver_jobs.count).toBe(3);
   });
 });

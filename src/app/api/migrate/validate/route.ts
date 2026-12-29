@@ -21,20 +21,47 @@ export async function POST(request: NextRequest) {
       body && typeof body === "object" && "migration_id" in body
         ? (body as { migration_id?: unknown }).migration_id
         : undefined;
-    if (!migrationId) {
+    const rawMigrationIds =
+      body && typeof body === "object" && "migration_ids" in body
+        ? (body as { migration_ids?: unknown }).migration_ids
+        : undefined;
+
+    const extraIds: string[] = [];
+    if (rawMigrationIds !== undefined) {
+      if (!Array.isArray(rawMigrationIds)) {
+        return NextResponse.json(
+          { error: "migration_ids must be an array" },
+          { status: 400 },
+        );
+      }
+      for (const candidate of rawMigrationIds) {
+        if (!isValidMigrationId(candidate)) {
+          return NextResponse.json(
+            { error: "Invalid migration_id in migration_ids" },
+            { status: 400 },
+          );
+        }
+        extraIds.push(candidate);
+      }
+    }
+
+    if (!migrationId && extraIds.length === 0) {
       return NextResponse.json(
         { error: "migration_id is required" },
         { status: 400 },
       );
     }
-    if (!isValidMigrationId(migrationId)) {
+    if (migrationId !== undefined && !isValidMigrationId(migrationId)) {
       return NextResponse.json(
         { error: "Invalid migration_id" },
         { status: 400 },
       );
     }
 
-    const result = await validateMigration(migrationId);
+    const result = await validateMigration(
+      typeof migrationId === "string" ? migrationId : undefined,
+      extraIds,
+    );
     return NextResponse.json(result);
   } catch (err) {
     return errorResponse(err);

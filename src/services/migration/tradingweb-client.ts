@@ -7,6 +7,7 @@ import type {
 } from "./contracts";
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const MIGRATION_BATCH_SIZE = 200;
 const MIN_REQUEST_TIMEOUT_MS = 1_000;
 const MAX_REQUEST_TIMEOUT_MS = 300_000;
 
@@ -182,9 +183,10 @@ async function requestJson<T>(
 }
 
 export async function createImportSession(
-  jobType: ImportJobType,
+  jobTypes: ImportJobType | ImportJobType[],
   config: TradingWebConfig = getTradingWebConfig(),
 ): Promise<{ session_id: string; created_at: string }> {
+  const expectedJobs = Array.isArray(jobTypes) ? jobTypes : [jobTypes];
   const session = await requestJson<{ session_id: string; created_at: string }>(
     "/admin/import/sessions",
     {
@@ -192,7 +194,7 @@ export async function createImportSession(
       body: JSON.stringify({
         source: "shopify",
         source_store: config.sourceStore,
-        expected_jobs: [jobType],
+        expected_jobs: expectedJobs,
         customer_link_strategy: "auto_create_user",
       }),
     },
@@ -202,15 +204,24 @@ export async function createImportSession(
   return session;
 }
 
+interface SendImportBatchOptions {
+  append?: boolean;
+  offset?: number;
+}
+
 export async function sendImportEnvelope<T>(
   jobType: ImportJobType,
   sessionId: string,
   envelope: ImportEnvelope<T>,
   config: TradingWebConfig = getTradingWebConfig(),
+  batchOptions?: SendImportBatchOptions,
 ): Promise<ImportBatchResult> {
   const validSessionId = assertValidMigrationId(sessionId);
+  const query = batchOptions?.append
+    ? `session_id=${encodeURIComponent(validSessionId)}&append=1&offset=${Math.max(0, Math.trunc(batchOptions.offset ?? 0))}`
+    : `session_id=${encodeURIComponent(validSessionId)}`;
   return requestJson(
-    `/admin/import/${jobType}?session_id=${encodeURIComponent(validSessionId)}`,
+    `/admin/import/${jobType}?${query}`,
     { method: "POST", body: JSON.stringify(envelope) },
     config,
   );
@@ -255,23 +266,104 @@ export async function listImportSessions(
   );
 }
 
+interface ImportEnvelopeOptions {
+  sessionId?: string;
+  batchSize?: number;
+  onBatchProgress?: (snapshot: ImportBatchResult) => void;
+}
+
 export async function importEnvelope<T>(
   jobType: ImportJobType,
   records: T[],
   config: TradingWebConfig = getTradingWebConfig(),
+  options: ImportEnvelopeOptions = {},
 ): Promise<{ sessionId: string; result: ImportBatchResult }> {
-  const session = await createImportSession(jobType, config);
-  const envelope: ImportEnvelope<T> = {
-    source: "shopify",
-    source_store: config.sourceStore,
-    schema_version: "1",
-    records,
+  const sessionId = options.sessionId
+    ? assertValidMigrationId(options.sessionId)
+    : (await createImportSession(jobType, config)).session_id;
+
+  const batchSize =
+    typeof options.batchSize === "number"
+    && Number.isFinite(options.batchSize)
+    && options.batchSize > 0
+      ? Math.trunc(options.batchSize)
+      : MIGRATION_BATCH_SIZE;
+
+  options.onBatchProgress?.({
+    ok: true,
+    session_id: sessionId,
+    job_type: jobType,
+    total: records.length,
+    success: 0,
+    failed: 0,
+    errors: [],
+  });
+
+  if (records.length === 0) {
+    const emptyEnvelope: ImportEnvelope<T> = {
+      source: "shopify",
+      source_store: config.sourceStore,
+      schema_version: "1",
+      records: [],
+    };
+    const emptyResult = await sendImportEnvelope(
+      jobType,
+      sessionId,
+      emptyEnvelope,
+      config,
+    );
+    return { sessionId, result: { ...emptyResult, session_id: sessionId } };
+  }
+
+  let totalSuccess = 0;
+  let totalFailed = 0;
+  const allErrors: ImportBatchResult["errors"] = [];
+
+  for (let offset = 0; offset < records.length; offset += batchSize) {
+    const chunk = records.slice(offset, offset + batchSize);
+    const envelope: ImportEnvelope<T> = {
+      source: "shopify",
+      source_store: config.sourceStore,
+      schema_version: "1",
+      records: chunk,
+    };
+    const batchResult = await sendImportEnvelope(
+      jobType,
+      sessionId,
+      envelope,
+      config,
+      offset > 0 ? { append: true, offset } : undefined,
+    );
+    totalSuccess += batchResult.success;
+    totalFailed += batchResult.failed;
+    for (const err of batchResult.errors ?? []) {
+      const globalIndex =
+        err.record_index >= 0 && err.record_index < offset
+          ? err.record_index + offset
+          : err.record_index;
+      allErrors.push({ ...err, record_index: globalIndex });
+    }
+    options.onBatchProgress?.({
+      ok: totalFailed === 0,
+      session_id: sessionId,
+      job_type: jobType,
+      total: records.length,
+      success: totalSuccess,
+      failed: totalFailed,
+      errors: allErrors,
+    });
+  }
+
+  return {
+    sessionId,
+    result: {
+      ok: totalFailed === 0,
+      session_id: sessionId,
+      job_type: jobType,
+      total: records.length,
+      success: totalSuccess,
+      failed: totalFailed,
+      errors: allErrors,
+    },
   };
-  const result = await sendImportEnvelope(
-    jobType,
-    session.session_id,
-    envelope,
-    config,
-  );
-  return { sessionId: session.session_id, result };
 }
